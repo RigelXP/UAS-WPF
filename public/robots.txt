@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /login
+Disallow: /register
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /checkout
+Disallow: /courses/
+Disallow: /survey
