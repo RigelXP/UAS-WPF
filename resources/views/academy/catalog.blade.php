@@ -9,7 +9,7 @@
         <div class="wrap hero-copy-block">
             <span class="welcome-chip">PERPUSTAKAAN · {{ $learnerType === 'NON-AKADEMIK' ? 'NON-AKADEMIK' : 'JALUR '.$learnerType }}</span>
             <h1>Katalog <em>pembelajaran.</em></h1>
-            <p>Jelajahi materi terbit, lihat stage dan video pengantar, lalu lanjutkan belajar lewat bundle atau pilihan kursus.</p>
+            <p>Jelajahi materi terbit, baca PDF pengantar gratis, lalu lanjutkan belajar lewat bundle atau pilihan kursus.</p>
             <div class="hero-buttons">
                 <a class="button" href="{{ route('dashboard') }}">Ruang belajar →</a>
                 <a class="button button-outline" href="{{ route('home') }}">Kembali ke beranda</a>
@@ -110,7 +110,7 @@
                                 @endif
                             @endif
                         </div>
-                        <a class="button button-outline small-button" href="{{ route('course.show', $course['id']) }}">Lihat stage & video →</a>
+                        <a class="button button-outline small-button" href="{{ route('course.show', $course['id']) }}">Lihat stage & PDF →</a>
                     </article>
                 @endforeach
             </div>

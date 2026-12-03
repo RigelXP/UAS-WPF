@@ -25,6 +25,23 @@ class AcademyController extends Controller
         if (!Storage::exists('materials.json')) return [];
         $items = json_decode(Storage::get('materials.json'), true);
         if (!is_array($items)) return [];
+        foreach ($items as &$item) {
+            foreach (array_keys($item['custom_stages'] ?? []) as $stageIndex) {
+                $stage = $item['custom_stages'][$stageIndex];
+                if (!isset($stage['resources']) && isset($stage['videos'])) {
+                    $reference = $this->coursePdf(['id' => $item['id'] ?? '', 'type' => $item['type'] ?? 'academic', 'grade' => $item['grade'] ?? null]);
+                    $stage['resources'] = array_map(fn ($old) => [
+                        'title' => $old['title'] ?? 'Materi PDF',
+                        'url' => str_ends_with(strtolower((string) parse_url($old['url'] ?? '', PHP_URL_PATH)), '.pdf') ? $old['url'] : $reference,
+                        'path' => null, 'provider' => 'Materi PDF',
+                        'content' => $old['content'] ?? '',
+                    ], $stage['videos']);
+                    unset($stage['videos']);
+                }
+                $item['custom_stages'][$stageIndex] = $stage;
+            }
+        }
+        unset($item);
         return array_values(array_filter($items, fn ($item) => $includeDrafts || ($item['status'] ?? '') === 'published'));
     }
 
@@ -39,6 +56,10 @@ class AcademyController extends Controller
 
     private function materialFormData(Request $request, ?array $existing = null): array
     {
+        $request->validate([
+            'stages.*.resources.*.pdf' => ['nullable', 'file', 'mimes:pdf', 'max:25600'],
+            'stages.*.resources.*.url' => ['nullable', 'url', 'max:2048'],
+        ]);
         $base = $request->validate([
             'title' => ['required', 'string', 'min:3', 'max:100'],
             'audience' => ['required', 'in:SD,SMP,SMA,NON-AKADEMIK'],
@@ -53,22 +74,27 @@ class AcademyController extends Controller
             if ($stageTitle === '') continue;
             $stageSummary = trim((string) ($stage['summary'] ?? ''));
             if ($stageSummary === '') throw ValidationException::withMessages(['stages' => 'Setiap stage perlu memiliki deskripsi singkat.']);
-            $videos = [];
-            foreach ((array) ($stage['videos'] ?? []) as $video) {
-                $video = (array) $video;
-                $videoTitle = trim((string) ($video['title'] ?? ''));
-                if ($videoTitle === '') continue;
-                $url = trim((string) ($video['url'] ?? ''));
-                if (!filter_var($url, FILTER_VALIDATE_URL) || !in_array(parse_url($url, PHP_URL_SCHEME), ['https', 'http'], true)) throw ValidationException::withMessages(['stages' => 'Setiap video perlu memiliki URL http atau https yang valid.']);
-                $videoDescription = trim((string) ($video['description'] ?? ''));
-                if (mb_strlen($videoTitle) > 120 || mb_strlen($videoDescription) > 1000) throw ValidationException::withMessages(['stages' => 'Judul video maksimal 120 karakter dan deskripsinya maksimal 1.000 karakter.']);
-                $videos[] = ['title' => $videoTitle, 'url' => $url, 'video_id' => null, 'provider' => 'Video pelajaran', 'content' => $videoDescription];
+            $resources = [];
+            foreach ((array) ($stage['resources'] ?? []) as $ri => $resource) {
+                $resource = (array) $resource;
+                $resourceTitle = trim((string) ($resource['title'] ?? ''));
+                if ($resourceTitle === '') continue;
+                $url = trim((string) ($resource['url'] ?? ''));
+                $file = $request->file("stages.{$si}.resources.{$ri}.pdf");
+                $oldResource = $existing['custom_stages'][$si]['resources'][$ri] ?? null;
+                $path = $file ? $file->store('course-pdfs', 'local') : ($oldResource['path'] ?? null);
+                $isPdfUrl = $url !== '' && strtolower(pathinfo((string) parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION)) === 'pdf';
+                if ($url !== '' && !$isPdfUrl) throw ValidationException::withMessages(['stages' => 'Tautan materi harus menuju berkas PDF (.pdf).']);
+                if (!$path && !$isPdfUrl) throw ValidationException::withMessages(['stages' => 'Setiap substage berjudul perlu memiliki unggahan PDF atau tautan PDF langsung.']);
+                $resourceDescription = trim((string) ($resource['description'] ?? ''));
+                if (mb_strlen($resourceTitle) > 120 || mb_strlen($resourceDescription) > 1000) throw ValidationException::withMessages(['stages' => 'Judul PDF maksimal 120 karakter dan deskripsinya maksimal 1.000 karakter.']);
+                $resources[] = ['title' => $resourceTitle, 'url' => $isPdfUrl ? $url : null, 'path' => $path, 'provider' => 'Materi PDF', 'content' => $resourceDescription];
             }
-            if (count($videos) < 1) throw ValidationException::withMessages(['stages' => 'Setiap stage yang digunakan perlu memiliki setidaknya satu video.']);
-            if (mb_strlen($stageTitle) > 100 || mb_strlen($stageSummary) > 400 || count($videos) > 5) throw ValidationException::withMessages(['stages' => 'Judul, deskripsi, atau jumlah video melebihi batas.']);
-            $stages[] = ['title' => $stageTitle, 'summary' => $stageSummary, 'videos' => $videos];
+            if (count($resources) < 1) throw ValidationException::withMessages(['stages' => 'Setiap stage yang digunakan perlu memiliki sedikitnya satu materi PDF.']);
+            if (mb_strlen($stageTitle) > 100 || mb_strlen($stageSummary) > 400 || count($resources) > 5) throw ValidationException::withMessages(['stages' => 'Judul, deskripsi, atau jumlah PDF melebihi batas.']);
+            $stages[] = ['title' => $stageTitle, 'summary' => $stageSummary, 'resources' => $resources];
         }
-        if (count($stages) < 1) throw ValidationException::withMessages(['stages' => 'Tambahkan sedikitnya satu stage beserta video. Stage pertama dapat menjadi contoh gratis.']);
+        if (count($stages) < 1) throw ValidationException::withMessages(['stages' => 'Tambahkan sedikitnya satu stage beserta PDF. Stage pertama dapat menjadi contoh gratis.']);
         if (count($stages) > 5) throw ValidationException::withMessages(['stages' => 'Maksimal lima stage per materi.']);
         $id = $existing['id'] ?? ('materi-'.Str::slug($base['title']).'-'.Str::lower(Str::random(5)));
         return [
@@ -79,8 +105,8 @@ class AcademyController extends Controller
             'level' => $base['audience'] === 'NON-AKADEMIK' ? 'Non-akademik' : $base['audience'],
             'price' => $base['audience'] === 'NON-AKADEMIK' ? max(0, (int) ($base['price'] ?? 0)) : 0,
             'description' => $base['description'], 'lessons' => count($stages), 'hours' => max(1, count($stages) * 2),
-            'rating' => '5.0', 'symbol' => '✦', 'color' => 'blue', 'intro_url' => $stages[0]['videos'][0]['url'],
-            'lesson_url' => $stages[0]['videos'][0]['url'], 'custom_stages' => $stages, 'status' => $request->input('action') === 'publish' ? 'published' : 'draft',
+            'rating' => '5.0', 'symbol' => '✦', 'color' => 'blue', 'custom_stages' => $stages,
+            'status' => $request->input('action') === 'publish' ? 'published' : 'draft',
         ];
     }
 
@@ -145,7 +171,7 @@ class AcademyController extends Controller
                     'title' => $item['title'], 'category' => 'Akademik · '.$grade, 'level' => $grade,
                     'lessons' => 5, 'hours' => 10, 'price' => 0, 'rating' => '4.9', 'color' => $item['color'], 'symbol' => $item['symbol'],
                     'description' => 'Pelajari '.$item['title'].' dari fondasi yang kuat melalui lima stage materi bertahap.',
-                    'intro_url' => $item['intro'], 'lesson_url' => $this->searchVideo($item['title'].' '.$grade.' pembelajaran'),
+                    'pdf_url' => $this->coursePdf(['id' => strtolower($grade).'-'.$item['id'], 'type' => 'academic', 'grade' => $grade]),
                 ];
             }
         }
@@ -164,24 +190,57 @@ class AcademyController extends Controller
             ['id' => 'public-speaking', 'title' => 'Public Speaking & Percaya Diri', 'category' => 'Komunikasi', 'symbol' => '✧', 'color' => 'moss', 'price' => 159000, 'query' => 'public speaking fundamentals beginner course'],
         ];
         foreach ($items as &$item) {
-            $item += ['type' => 'independent', 'grade' => null, 'level' => 'Non-akademik', 'lessons' => 5, 'hours' => 8, 'rating' => '4.8', 'description' => 'Keterampilan praktis yang bisa langsung dicoba dalam kehidupan dan karya sehari-hari.', 'intro_url' => $this->searchVideo($item['query']), 'lesson_url' => $this->searchVideo($item['query'].' full lesson')];
+            $item += ['type' => 'independent', 'grade' => null, 'level' => 'Non-akademik', 'lessons' => 5, 'hours' => 8, 'rating' => '4.8', 'description' => 'Keterampilan praktis yang bisa langsung dicoba dalam kehidupan dan karya sehari-hari.', 'pdf_url' => $this->coursePdf($item + ['type' => 'independent'])];
         }
         return array_merge($items, array_values(array_filter($this->customMaterials(), fn ($item) => ($item['type'] ?? '') === 'independent')));
     }
 
-    private function searchVideo(string $query): string
+    private function pdf(string $title, string $url, string $provider = 'Materi PDF'): array
     {
-        return 'https://www.youtube.com/results?search_query='.rawurlencode($query);
+        $extension = strtolower(pathinfo((string) parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION));
+        return ['title' => $title, 'url' => $url, 'provider' => $extension === 'pdf' ? $provider : 'Sumber belajar · PDF tersedia'];
     }
 
-    private function video(string $title, string $url, ?string $videoId = null, string $provider = 'Video pembelajaran'): array
+    private function coursePdf(array $course): string
     {
-        return ['title' => $title, 'url' => $url, 'video_id' => $videoId, 'provider' => $provider];
-    }
-
-    private function youtubeVideo(string $title, string $videoId, string $provider = 'Crash Course Kids'): array
-    {
-        return $this->video($title, 'https://www.youtube.com/watch?v='.$videoId, $videoId, $provider);
+        $id = $course['id'];
+        $known = [
+            'sd-matematika' => 'https://repositori.kemendikdasmen.go.id/35863/1/Matematika-BS-KLS-IV.pdf',
+            'sd-bahasa' => 'https://repositori.kemendikdasmen.go.id/35911/1/Bahasa_Indonesia_BS_KLS_IV_Rev.pdf',
+            'sd-ipas' => 'https://repositori.kemendikdasmen.go.id/35919/1/IPAS_BS_KLS_IV_Rev.pdf',
+            'sd-english' => 'https://repositori.kemendikdasmen.go.id/35870/1/Inggris_FN_BS_KLS_IV.pdf',
+            'sd-seni' => 'https://repositori.kemendikdasmen.go.id/35939/1/Seni_Rupa_BG_KLS_IV_Rev.pdf',
+            'smp-matematika' => 'https://repositori.kemendikdasmen.go.id/35884/1/Matematika-BS-KLS-VII.pdf',
+            'smp-ipa' => 'https://repositori.kemendikdasmen.go.id/35928/1/IPA_BS_KLS_VII_Rev.pdf',
+            'smp-bahasa' => 'https://repositori.kemendikdasmen.go.id/35923/1/Bahasa_Indonesia_BS_KLS_VII_Rev.pdf',
+            'smp-english' => 'https://repositori.kemendikdasmen.go.id/6907/1/buku%20siswa%20bahasa%20inggris.pdf',
+            'smp-ips' => 'https://repositori.kemendikdasmen.go.id/35930/1/IPS_BS_KLS_VII_Rev.pdf',
+            'sma-ekonomi' => 'https://repositori.kemendikdasmen.go.id/36253/1/IPS_BS_KLS_X_Rev.pdf',
+            'sma-sejarah' => 'https://repositori.kemendikdasmen.go.id/36253/1/IPS_BS_KLS_X_Rev.pdf',
+            'sma-matematika' => 'https://static.sc.cloudapp.web.id/content/pdf/bukuteks/kurikulum21/Matematika_BS_KLS_X_Rev.pdf',
+            'sma-bahasa' => 'https://repositori.kemendikdasmen.go.id/36148/1/Bahasa_Indonesia_BS_KLS_X_Rev.pdf',
+            'sma-fisika' => 'https://repositori.kemendikdasmen.go.id/36246/1/IPA_BS_KLS_X_Rev.pdf',
+            'sma-kimia' => 'https://repositori.kemendikdasmen.go.id/36246/1/IPA_BS_KLS_X_Rev.pdf',
+            'sma-biologi' => 'https://repositori.kemendikdasmen.go.id/36246/1/IPA_BS_KLS_X_Rev.pdf',
+        ];
+        if (isset($known[$id])) return $known[$id];
+        return match ($course['type'] ?? '') {
+            'independent' => match ($id) {
+                'fitness' => 'https://www.who.int/publications/i/item/9789240015128',
+                'barbertology' => 'https://www.in.gov/pla/files/SBCBE-7.1.2024-EDITION-NEW.pdf',
+                'content-creation' => 'https://zenodo.org/records/5721799/files/D4.1_Step-by-step_guide_for_creating_video.pdf',
+                'personal-finance' => 'https://files.consumerfinance.gov/f/documents/cfpb_your-money-your-goals_financial-empowerment_toolkit.pdf',
+                'wirausaha' => 'https://openstax.org/books/entrepreneurship/pages/1-introduction',
+                'laravel-web' => 'https://github.com/mnishihan/laravel-docs-in-pdf',
+                default => 'https://www.pugetsound.edu/index.php/speech-resources-students',
+            },
+            'academic' => match ($course['grade'] ?? '') {
+                'SD' => $known['sd-matematika'],
+                'SMP' => $known['smp-ipa'],
+                default => $known['sma-bahasa'],
+            },
+            default => 'https://openstax.org/books/entrepreneurship/pages/1-introduction',
+        };
     }
 
     private function stagesForCourse(array $course): array
@@ -192,12 +251,11 @@ class AcademyController extends Controller
                 return [
                     'title' => $module['title'],
                     'summary' => $module['summary'],
-                    'videos' => array_map(function (array $lesson): array {
-                        return $this->video(
+                    'resources' => array_map(function (array $lesson): array {
+                        return $this->pdf(
                             $lesson['title'],
-                            $this->searchVideo('Laravel 12 '.$lesson['title']),
-                            null,
-                            'Materi bacaan & praktik'
+                            'https://github.com/mnishihan/laravel-docs-in-pdf',
+                            'PDF rujukan'
                         ) + [
                             'content' => $lesson['content'],
                             'example' => $lesson['example'],
@@ -210,52 +268,27 @@ class AcademyController extends Controller
 
         $subject = $course['title'];
         $stages = [
-            ['title' => 'Stage 1 · Introduction & ilmu awal', 'summary' => 'Kenali gambaran besar, istilah, dan pertanyaan dasar. Stage ini gratis.', 'videos' => [
-                $this->video('Introduction: '.$subject, $course['intro_url'], null, $course['type'] === 'academic' ? 'Video pengantar' : 'Video keterampilan'),
-                $this->video('Ilmu awal: '.$subject, $this->searchVideo($subject.' pengantar konsep dasar'), null, 'Video dasar'),
+            ['title' => 'Stage 1 · Introduction & ilmu awal', 'summary' => 'Kenali gambaran besar, istilah, dan pertanyaan dasar. Stage ini gratis.', 'resources' => [
+                $this->pdf('Introduction: '.$subject, $course['pdf_url'] ?? $this->coursePdf($course), 'PDF pengantar'),
+                $this->pdf('Ilmu awal: '.$subject, $course['pdf_url'] ?? $this->coursePdf($course), 'PDF materi dasar'),
             ]],
-            ['title' => 'Stage 2 · Konsep inti', 'summary' => 'Urai ide utama menjadi bagian-bagian yang mudah dipahami.', 'videos' => [
-                $this->video('Konsep utama: '.$subject, $this->searchVideo($subject.' konsep inti pembelajaran'), null, 'Video materi'),
-                $this->video('Istilah dan cara kerja: '.$subject, $this->searchVideo($subject.' explained fundamentals'), null, 'Video materi'),
+            ['title' => 'Stage 2 · Konsep inti', 'summary' => 'Urai ide utama menjadi bagian-bagian yang mudah dipahami.', 'resources' => [
+                $this->pdf('Konsep utama: '.$subject, $course['pdf_url'] ?? $this->coursePdf($course), 'PDF materi'),
+                $this->pdf('Istilah dan cara kerja: '.$subject, $course['pdf_url'] ?? $this->coursePdf($course), 'PDF materi'),
             ]],
-            ['title' => 'Stage 3 · Contoh & latihan terpandu', 'summary' => 'Ikuti contoh nyata, lalu coba langkah penyelesaiannya.', 'videos' => [
-                $this->video('Contoh terpandu: '.$subject, $this->searchVideo($subject.' contoh dan penjelasan'), null, 'Video contoh'),
-                $this->video('Latihan konsep: '.$subject, $this->searchVideo($subject.' practice lesson explained'), null, 'Video latihan'),
+            ['title' => 'Stage 3 · Contoh & latihan terpandu', 'summary' => 'Ikuti contoh nyata, lalu coba langkah penyelesaiannya.', 'resources' => [
+                $this->pdf('Contoh terpandu: '.$subject, $course['pdf_url'] ?? $this->coursePdf($course), 'PDF contoh'),
+                $this->pdf('Latihan konsep: '.$subject, $course['pdf_url'] ?? $this->coursePdf($course), 'PDF latihan'),
             ]],
-            ['title' => 'Stage 4 · Aplikasi dalam kehidupan', 'summary' => 'Hubungkan materi dengan situasi di sekitar dan proyek kecil.', 'videos' => [
-                $this->video('Aplikasi sehari-hari: '.$subject, $this->searchVideo($subject.' real life applications lesson'), null, 'Video aplikasi'),
-                $this->video('Eksperimen atau studi kasus: '.$subject, $this->searchVideo($subject.' simple experiment case study'), null, 'Video praktik'),
+            ['title' => 'Stage 4 · Aplikasi dalam kehidupan', 'summary' => 'Hubungkan materi dengan situasi di sekitar dan proyek kecil.', 'resources' => [
+                $this->pdf('Aplikasi sehari-hari: '.$subject, $course['pdf_url'] ?? $this->coursePdf($course), 'PDF aplikasi'),
+                $this->pdf('Eksperimen atau studi kasus: '.$subject, $course['pdf_url'] ?? $this->coursePdf($course), 'PDF praktik'),
             ]],
-            ['title' => 'Stage 5 · Pendalaman & evaluasi', 'summary' => 'Perluas pemahaman dan uji kembali konsep yang sudah dipelajari.', 'videos' => [
-                $this->video('Pendalaman: '.$subject, $this->searchVideo($subject.' advanced lesson explained'), null, 'Video pendalaman'),
-                $this->video('Review & cek pemahaman: '.$subject, $this->searchVideo($subject.' lesson review recap'), null, 'Video review'),
+            ['title' => 'Stage 5 · Pendalaman & evaluasi', 'summary' => 'Perluas pemahaman dan uji kembali konsep yang sudah dipelajari.', 'resources' => [
+                $this->pdf('Pendalaman: '.$subject, $course['pdf_url'] ?? $this->coursePdf($course), 'PDF pendalaman'),
+                $this->pdf('Review & cek pemahaman: '.$subject, $course['pdf_url'] ?? $this->coursePdf($course), 'PDF review'),
             ]],
         ];
-
-        // Crash Course Kids serves elementary learners (roughly grades 3–5), so its short
-        // STEM videos anchor the SD science path rather than being stretched across every subject.
-        if ($course['type'] === 'academic' && $course['grade'] === 'SD' && $course['subject'] === 'ipas') {
-            $stages[0]['videos'] = [
-                $this->youtubeVideo('What’s Matter? · Crash Course Kids #3.1', 'ELchwUIlWa8'),
-                $this->youtubeVideo('Four Spheres Part 1 · Crash Course Kids #6.1', 'VMxjzWHbyFM'),
-            ];
-            $stages[1]['videos'] = [
-                $this->youtubeVideo('Gotta Eat! · Crash Course Kids #1.1', 'z9TIlM96lT8'),
-                $this->youtubeVideo('Fabulous Food Chains · Crash Course Kids #7.1', 'MuKs9o1s8h8'),
-            ];
-            $stages[2]['videos'] = [
-                $this->youtubeVideo('Four Spheres Part 2 · Crash Course Kids #6.2', 'UXh_7wbnS3A'),
-                $this->youtubeVideo('Weathering and Erosion · Crash Course Kids #10.2', 'R-Iak3Wvh9c'),
-            ];
-            $stages[3]['videos'] = [
-                $this->youtubeVideo('The Dirt on Decomposers · Crash Course Kids #7.2', 'uB61rfeeAsM'),
-                $this->youtubeVideo('Part(icles) of Your World · Crash Course Kids #3.2', 'npv74D2MO6Q'),
-            ];
-            $stages[4]['videos'] = [
-                $this->youtubeVideo('What’s an Engineer? · Crash Course Kids #12.1', 'owHF9iLyxic'),
-                $this->youtubeVideo('The Engineering Process · Crash Course Kids #12.2', 'fxJWin195kU'),
-            ];
-        }
 
         return $stages;
     }
@@ -614,6 +647,21 @@ class AcademyController extends Controller
         $bundlePrice = $grade ? $this->bundlePrices()[$grade] : $courseData['price'];
         $totalStages = count($stages);
         return view('academy.course', compact('courseData', 'stages', 'completedStages', 'owned', 'grade', 'bundlePrice', 'type', 'totalStages'));
+    }
+
+    public function courseDocument(Request $request, string $course, int $stage, int $resource): mixed
+    {
+        if ($redirect = $this->requireLearner($request)) return $redirect;
+        $courseData = collect($this->allCourses())->firstWhere('id', $course);
+        abort_unless($courseData, 404);
+        $owned = $this->owns($request, $courseData);
+        abort_unless($stage === 0 || $owned, 403);
+        $item = $this->stagesForCourse($courseData)[$stage]['resources'][$resource] ?? null;
+        abort_unless($item && !empty($item['path']) && Storage::exists($item['path']), 404);
+        return response()->file(Storage::path($item['path']), [
+            'Content-Type' => 'application/pdf',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public function admin(Request $request): View|RedirectResponse

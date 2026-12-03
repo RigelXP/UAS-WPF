@@ -24,6 +24,7 @@ Route::get('/feedback', [AcademyController::class, 'feedbackPage'])->name('feedb
 Route::post('/feedback', [AcademyController::class, 'submitFeedback'])->name('feedback.submit');
 Route::post('/notifications/read', [AcademyController::class, 'markNotificationsRead'])->name('notifications.read');
 Route::get('/courses/{course}', [AcademyController::class, 'coursePage'])->name('course.show');
+Route::get('/courses/{course}/stages/{stage}/documents/{resource}', [AcademyController::class, 'courseDocument'])->name('course.document');
 Route::post('/courses/{course}/progress', [AcademyController::class, 'updateProgress'])->name('progress');
 Route::get('/admin', [AcademyController::class, 'admin'])->name('admin');
 Route::post('/admin/feedback/{feedback}/reply', [AcademyController::class, 'replyToFeedback'])->name('admin.feedback.reply');
