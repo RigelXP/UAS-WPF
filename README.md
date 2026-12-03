@@ -1,4 +1,4 @@
-# Aula Nocturna
+# UAS-WPF · Aula Nocturna
 
 Platform belajar Laravel 12 dengan jalur akademik SD–SMA dan kursus Non-akademik. Tampilan menggunakan Blade, PHP, HTML, Bootstrap, dan CSS tema punk rock.
 
