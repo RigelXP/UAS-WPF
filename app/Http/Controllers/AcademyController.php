@@ -61,6 +61,21 @@ class AcademyController extends Controller
 
     private function materialFormData(Request $request, ?array $existing = null): array
     {
+        $uploadFailure = null;
+        $uploadErrors = $_FILES['stages']['error'] ?? [];
+        array_walk_recursive($uploadErrors, function ($error) use (&$uploadFailure): void {
+            $error = (int) $error;
+            if ($error !== UPLOAD_ERR_OK && $error !== UPLOAD_ERR_NO_FILE) $uploadFailure = $error;
+        });
+        if ($uploadFailure !== null) {
+            $message = match ($uploadFailure) {
+                UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'PDF melebihi batas unggah server. Hentikan server lama lalu jalankan start-demo.bat agar batas 25 MB aktif, kemudian unggah ulang.',
+                UPLOAD_ERR_PARTIAL => 'Unggahan PDF terputus sebelum selesai. Coba unggah kembali.',
+                UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE => 'Server tidak dapat menyimpan file sementara. Periksa konfigurasi folder sementara dan ruang penyimpanan.',
+                default => 'PDF gagal diunggah. Coba pilih berkas lain dan unggah kembali.',
+            };
+            throw ValidationException::withMessages(['stages' => $message]);
+        }
         $request->validate([
             'stages.*.resources.*.pdf' => ['nullable', 'file', 'mimes:pdf', 'max:25600'],
             'stages.*.resources.*.url' => ['nullable', 'url', 'max:2048'],
