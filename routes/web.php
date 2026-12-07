@@ -31,5 +31,7 @@ Route::post('/admin/feedback/{feedback}/reply', [AcademyController::class, 'repl
 Route::get('/admin/materials/create', [AcademyController::class, 'materialCreate'])->name('admin.materials.create');
 Route::post('/admin/materials', [AcademyController::class, 'materialSave'])->name('admin.materials.store');
 Route::get('/admin/materials/{material}/edit', [AcademyController::class, 'materialEdit'])->name('admin.materials.edit');
+Route::get('/admin/materials/{material}/delete', [AcademyController::class, 'materialDeleteConfirmation'])->name('admin.materials.delete.confirm');
+Route::post('/admin/materials/{material}/delete', [AcademyController::class, 'materialDelete'])->name('admin.materials.delete');
 Route::post('/admin/materials/{material}', [AcademyController::class, 'materialSave'])->name('admin.materials.update');
 Route::post('/demo/reset', [AcademyController::class, 'resetDemo'])->name('demo.reset');

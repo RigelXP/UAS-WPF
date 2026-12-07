@@ -592,7 +592,7 @@ class AcademyController extends Controller
         $progress = $this->accountValue($request, 'progress', []);
         $recommendations = array_values(array_filter($this->allowedCourses($request), fn ($course) => in_array($course['id'], $this->accountValue($request, 'recommendations', []), true) && !$this->owns($request, $course)));
         $learnerType = $this->accountValue($request, 'learner_type');
-        $notifications = DB::table('app_notifications')->where('recipient_email', strtolower((string) $request->session()->get('user.email')))->whereIn('type', ['material', 'admin_reply'])->orderByDesc('id')->limit(20)->get();
+        $notifications = DB::table('app_notifications')->where('recipient_email', strtolower((string) $request->session()->get('user.email')))->whereIn('type', ['material', 'material_removed', 'admin_reply'])->orderByDesc('id')->limit(20)->get();
         return view('academy.dashboard', compact('courses', 'progress', 'recommendations', 'learnerType', 'notifications'));
     }
 
@@ -725,6 +725,58 @@ class AcademyController extends Controller
         $item = collect($this->customMaterials(true))->firstWhere('id', $material);
         abort_unless($item, 404);
         return view('academy.material-form', ['material' => $item]);
+    }
+
+    public function materialDeleteConfirmation(Request $request, string $material): View|RedirectResponse
+    {
+        if ($redirect = $this->adminOnly($request)) return $redirect;
+        $item = collect($this->customMaterials(true))->firstWhere('id', $material);
+        abort_unless($item, 404);
+        return view('academy.material-delete', ['material' => $item]);
+    }
+
+    public function materialDelete(Request $request, string $material): RedirectResponse
+    {
+        if ($redirect = $this->adminOnly($request)) return $redirect;
+        $items = $this->customMaterials(true);
+        $item = collect($items)->firstWhere('id', $material);
+        abort_unless($item, 404);
+        $remaining = array_values(array_filter($items, fn ($entry) => $entry['id'] !== $material));
+        $saved = Storage::disk('local')->put('materials.json', json_encode($remaining, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        if (!$saved) throw new \RuntimeException('Materi tidak dapat dihapus dari penyimpanan.');
+
+        $recipients = [];
+        if (($item['status'] ?? '') === 'published') {
+            foreach (DB::table('users')->where('role', 'user')->get(['email', 'learner_type']) as $user) {
+                $eligible = $item['audience'] === 'NON-AKADEMIK'
+                    ? in_array($user->learner_type, ['NON-AKADEMIK', 'Independen'], true)
+                    : in_array($user->learner_type, [$item['grade'] ?? null, 'NON-AKADEMIK', 'Independen'], true);
+                if ($eligible) $recipients[strtolower($user->email)] = true;
+            }
+        }
+        $purchaseRows = DB::table('course_purchases')->get();
+        foreach ($purchaseRows as $purchase) {
+            $ids = json_decode($purchase->course_ids ?: '[]', true) ?: [];
+            if (in_array($material, $ids, true)) $recipients[strtolower($purchase->purchaser_email)] = true;
+        }
+        DB::transaction(function () use ($purchaseRows, $material, $recipients, $item): void {
+            foreach ($purchaseRows as $purchase) {
+                $ids = json_decode($purchase->course_ids ?: '[]', true) ?: [];
+                if (in_array($material, $ids, true)) {
+                    DB::table('course_purchases')->where('id', $purchase->id)->update([
+                        'course_ids' => json_encode(array_values(array_filter($ids, fn ($id) => $id !== $material))),
+                    ]);
+                }
+            }
+            DB::table('app_notifications')->where('course_id', $material)->where('type', 'material')->whereNull('read_at')->update(['read_at' => now()]);
+            foreach (array_keys($recipients) as $email) $this->notify($email, 'material_removed', 'Materi telah dihapus', 'Materi “'.$item['title'].'” sudah tidak tersedia di katalog.', null);
+        });
+
+        $pathsStillInUse = collect($remaining)->flatMap(fn ($entry) => collect($entry['custom_stages'] ?? [])->flatMap(fn ($stage) => collect($stage['resources'] ?? [])->pluck('path')))->filter()->all();
+        foreach (collect($item['custom_stages'] ?? [])->flatMap(fn ($stage) => collect($stage['resources'] ?? [])->pluck('path'))->filter()->unique() as $path) {
+            if (!in_array($path, $pathsStillInUse, true)) Storage::disk('local')->delete($path);
+        }
+        return redirect()->route('admin')->with('success', 'Materi dihapus. Student terkait sudah diberi notifikasi dan referensi pembelian diperbarui.');
     }
 
     public function materialSave(Request $request, ?string $material = null): RedirectResponse
