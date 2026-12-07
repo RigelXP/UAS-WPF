@@ -22,8 +22,12 @@ class AcademyController extends Controller
     /** Shared catalog for admin-authored courses; learner enrollment stays session based in this demo. */
     private function customMaterials(bool $includeDrafts = false): array
     {
-        if (!Storage::exists('materials.json')) return [];
-        $items = json_decode(Storage::get('materials.json'), true);
+        $disk = Storage::disk('local');
+        if (!$disk->exists('materials.json') && config('filesystems.default') !== 'local') {
+            $disk = Storage::disk(config('filesystems.default'));
+        }
+        if (!$disk->exists('materials.json')) return [];
+        $items = json_decode($disk->get('materials.json'), true);
         if (!is_array($items)) return [];
         foreach ($items as &$item) {
             foreach (array_keys($item['custom_stages'] ?? []) as $stageIndex) {
@@ -51,7 +55,8 @@ class AcademyController extends Controller
         $found = false;
         foreach ($items as $index => $item) if ($item['id'] === $material['id']) { $items[$index] = $material; $found = true; break; }
         if (!$found) $items[] = $material;
-        Storage::put('materials.json', json_encode($items, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $saved = Storage::disk('local')->put('materials.json', json_encode($items, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        if (!$saved) throw new \RuntimeException('Draf materi tidak dapat disimpan ke penyimpanan lokal.');
     }
 
     private function materialFormData(Request $request, ?array $existing = null): array
@@ -82,15 +87,23 @@ class AcademyController extends Controller
             foreach ((array) ($stage['resources'] ?? []) as $ri => $resource) {
                 $resource = (array) $resource;
                 $resourceTitle = trim((string) ($resource['title'] ?? ''));
-                if ($resourceTitle === '') continue;
                 $url = trim((string) ($resource['url'] ?? ''));
                 $file = $request->file("stages.{$si}.resources.{$ri}.pdf");
                 $oldResource = $existing['custom_stages'][$si]['resources'][$ri] ?? null;
+                $resourceDescription = trim((string) ($resource['description'] ?? ''));
+                $hasExistingFile = !empty($oldResource['path']);
+                if ($resourceTitle === '' && !$file && $url === '' && $resourceDescription === '' && !$hasExistingFile) continue;
+                if ($resourceTitle === '') {
+                    $resourceTitle = $file
+                        ? pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME)
+                        : ($oldResource['title'] ?? ($url !== '' ? pathinfo((string) parse_url($url, PHP_URL_PATH), PATHINFO_FILENAME) : 'Materi PDF '.((int) $ri + 1)));
+                    $resourceTitle = trim($resourceTitle) ?: 'Materi PDF '.((int) $ri + 1);
+                }
                 $path = $file ? $file->store('course-pdfs', 'local') : ($oldResource['path'] ?? null);
+                if ($file && !$path) throw new \RuntimeException('File PDF gagal disimpan. Coba gunakan berkas yang lebih kecil atau periksa ruang penyimpanan.');
                 $isPdfUrl = $url !== '' && strtolower(pathinfo((string) parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION)) === 'pdf';
                 if ($url !== '' && !$isPdfUrl) throw ValidationException::withMessages(['stages' => 'Tautan materi harus menuju berkas PDF (.pdf).']);
                 if (!$path && !$isPdfUrl && $isPublishing) throw ValidationException::withMessages(['stages' => 'Setiap substage yang diterbitkan perlu memiliki unggahan PDF atau tautan PDF langsung.']);
-                $resourceDescription = trim((string) ($resource['description'] ?? ''));
                 if (mb_strlen($resourceTitle) > 120 || mb_strlen($resourceDescription) > 1000) throw ValidationException::withMessages(['stages' => 'Judul PDF maksimal 120 karakter dan deskripsinya maksimal 1.000 karakter.']);
                 $resources[] = ['title' => $resourceTitle, 'url' => $isPdfUrl ? $url : null, 'path' => $path, 'provider' => 'Materi PDF', 'content' => $resourceDescription];
             }
@@ -661,8 +674,9 @@ class AcademyController extends Controller
         $owned = $this->owns($request, $courseData);
         abort_unless($stage === 0 || $owned, 403);
         $item = $this->stagesForCourse($courseData)[$stage]['resources'][$resource] ?? null;
-        abort_unless($item && !empty($item['path']) && Storage::exists($item['path']), 404);
-        return response()->file(Storage::path($item['path']), [
+        $localStorage = Storage::disk('local');
+        abort_unless($item && !empty($item['path']) && $localStorage->exists($item['path']), 404);
+        return response()->file($localStorage->path($item['path']), [
             'Content-Type' => 'application/pdf',
             'X-Content-Type-Options' => 'nosniff',
         ]);

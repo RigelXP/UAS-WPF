@@ -33,6 +33,6 @@ Jika menjalankan Artisan secara manual, pastikan ekstensi `sqlite3` dan `pdo_sql
 
 Gunakan akun demo yang sama selama presentasi agar perubahan jalur, transaksi, dan notifikasi tersimpan di database lokal.
 
-Akun yang mendaftar, pembelian demo, dan notifikasi disimpan di SQLite (`database/database.sqlite`). Materi buatan admin disimpan di `storage/app/materials.json`. Statistik dimulai dari 0 dan dihitung dari transaksi tersimpan; akun demo tidak dihitung sebagai pendaftar.
+Akun yang mendaftar, pembelian demo, dan notifikasi disimpan di SQLite (`database/database.sqlite`). Materi buatan admin disimpan di `storage/app/private/materials.json`, sedangkan PDF unggahan berada di `storage/app/private/course-pdfs/`. Statistik dimulai dari 0 dan dihitung dari transaksi tersimpan; akun demo tidak dihitung sebagai pendaftar.
 
 Pembayaran masih berupa simulasi lokal dan tidak memproses uang sungguhan atau terhubung ke payment gateway.
