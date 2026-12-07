@@ -68,12 +68,16 @@ class AcademyController extends Controller
             'description' => ['required', 'string', 'min:10', 'max:500'],
         ]);
         $stages = [];
-        foreach ((array) $request->input('stages', []) as $stage) {
+        $isPublishing = $request->input('action') === 'publish';
+        if (!trim((string) $request->input('stages.0.title', ''))) {
+            throw ValidationException::withMessages(['stages' => 'Stage 1 wajib diberi nama. Stage 2–5 boleh dikosongkan.']);
+        }
+        foreach ((array) $request->input('stages', []) as $si => $stage) {
             $stage = (array) $stage;
             $stageTitle = trim((string) ($stage['title'] ?? ''));
             if ($stageTitle === '') continue;
             $stageSummary = trim((string) ($stage['summary'] ?? ''));
-            if ($stageSummary === '') throw ValidationException::withMessages(['stages' => 'Setiap stage perlu memiliki deskripsi singkat.']);
+            if ($stageSummary === '' && $isPublishing) throw ValidationException::withMessages(['stages' => 'Stage yang diterbitkan perlu memiliki deskripsi singkat.']);
             $resources = [];
             foreach ((array) ($stage['resources'] ?? []) as $ri => $resource) {
                 $resource = (array) $resource;
@@ -85,16 +89,16 @@ class AcademyController extends Controller
                 $path = $file ? $file->store('course-pdfs', 'local') : ($oldResource['path'] ?? null);
                 $isPdfUrl = $url !== '' && strtolower(pathinfo((string) parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION)) === 'pdf';
                 if ($url !== '' && !$isPdfUrl) throw ValidationException::withMessages(['stages' => 'Tautan materi harus menuju berkas PDF (.pdf).']);
-                if (!$path && !$isPdfUrl) throw ValidationException::withMessages(['stages' => 'Setiap substage berjudul perlu memiliki unggahan PDF atau tautan PDF langsung.']);
+                if (!$path && !$isPdfUrl && $isPublishing) throw ValidationException::withMessages(['stages' => 'Setiap substage yang diterbitkan perlu memiliki unggahan PDF atau tautan PDF langsung.']);
                 $resourceDescription = trim((string) ($resource['description'] ?? ''));
                 if (mb_strlen($resourceTitle) > 120 || mb_strlen($resourceDescription) > 1000) throw ValidationException::withMessages(['stages' => 'Judul PDF maksimal 120 karakter dan deskripsinya maksimal 1.000 karakter.']);
                 $resources[] = ['title' => $resourceTitle, 'url' => $isPdfUrl ? $url : null, 'path' => $path, 'provider' => 'Materi PDF', 'content' => $resourceDescription];
             }
-            if (count($resources) < 1) throw ValidationException::withMessages(['stages' => 'Setiap stage yang digunakan perlu memiliki sedikitnya satu materi PDF.']);
+            if (count($resources) < 1 && $isPublishing) throw ValidationException::withMessages(['stages' => 'Stage yang diterbitkan perlu memiliki sedikitnya satu materi PDF.']);
             if (mb_strlen($stageTitle) > 100 || mb_strlen($stageSummary) > 400 || count($resources) > 5) throw ValidationException::withMessages(['stages' => 'Judul, deskripsi, atau jumlah PDF melebihi batas.']);
             $stages[] = ['title' => $stageTitle, 'summary' => $stageSummary, 'resources' => $resources];
         }
-        if (count($stages) < 1) throw ValidationException::withMessages(['stages' => 'Tambahkan sedikitnya satu stage beserta PDF. Stage pertama dapat menjadi contoh gratis.']);
+        if (count($stages) < 1) throw ValidationException::withMessages(['stages' => 'Isi Stage 1 terlebih dahulu. Stage 2–5 opsional dan dapat ditambahkan nanti.']);
         if (count($stages) > 5) throw ValidationException::withMessages(['stages' => 'Maksimal lima stage per materi.']);
         $id = $existing['id'] ?? ('materi-'.Str::slug($base['title']).'-'.Str::lower(Str::random(5)));
         return [
