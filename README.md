@@ -6,7 +6,7 @@ Platform belajar Laravel 12 dengan jalur akademik SD–SMA dan kursus Non-akadem
 
 Di Windows/XAMPP, jalankan `start-demo.bat`. Skrip ini memuat ekstensi SQLite, menerapkan migrasi database, lalu menjalankan server lokal di `http://127.0.0.1:8000`. Biarkan jendela terminal terbuka selama aplikasi digunakan.
 
-Jika menjalankan Artisan secara manual, pastikan ekstensi `sqlite3` dan `pdo_sqlite` aktif pada PHP, jalankan `php artisan migrate --force`, lalu `php artisan serve`.
+Jika menjalankan Artisan secara manual, pastikan ekstensi `sqlite3` dan `pdo_sqlite` aktif pada PHP, jalankan `php artisan migrate --force`, lalu jalankan server dengan `php -d upload_max_filesize=25M -d post_max_size=32M artisan serve`. Batas ini diperlukan agar unggahan PDF hingga 25 MB tidak ditolak PHP sebelum mencapai aplikasi.
 
 ## Alur utama
 
@@ -28,7 +28,7 @@ Jika menjalankan Artisan secara manual, pastikan ekstensi `sqlite3` dan `pdo_sql
 1. Jalankan `start-demo.bat`, lalu buka `http://127.0.0.1:8000`.
 2. Masuk sebagai student demo dan pilih jalur belajar pada survei.
 3. Tunjukkan katalog, stage gratis, dan stage lanjutan yang terkunci. Untuk simulasi pembelian, lanjutkan checkout; transaksi demo tidak memproses uang sungguhan.
-4. Keluar lalu masuk sebagai admin. Buat materi dengan satu stage dan satu video, simpan sebagai draf, lalu edit dan pilih **Selesai · publikasikan materi**.
+4. Keluar lalu masuk sebagai admin. Buat materi dengan satu stage dan satu PDF, simpan sebagai draf, lalu edit dan pilih **Selesai · publikasikan materi**.
 5. Kembali ke student demo untuk melihat notifikasi materi baru dan membuka materi dari katalog.
 
 Gunakan akun demo yang sama selama presentasi agar perubahan jalur, transaksi, dan notifikasi tersimpan di database lokal.
